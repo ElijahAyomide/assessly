@@ -1,0 +1,30 @@
+# Keeps the free Supabase project from pausing for inactivity.
+# Once a day it asks the database for one row, which counts as activity.
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: "0 6 */2 * *"   # every 2 days at 06:00 UTC (7:00 in Nigeria)
+  workflow_dispatch:        # lets you press "Run workflow" by hand to test it
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the database for one row
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          set -e
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "Missing SUPABASE_URL or SUPABASE_ANON_KEY secret."; exit 1
+          fi
+          code=$(curl -sS -o response.json -w "%{http_code}" \
+            "$SUPABASE_URL/rest/v1/schools?select=id&limit=1" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          echo "Supabase answered with HTTP $code"
+          if [ "$code" -lt 200 ] || [ "$code" -ge 300 ]; then
+            cat response.json; exit 1
+          fi
