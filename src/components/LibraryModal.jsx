@@ -3,7 +3,7 @@ import { BookOpen, ChevronRight, ArrowLeft } from 'lucide-react';
 import Modal from './Modal';
 import { useClassSetup } from '../context/ClassSetupContext';
 import { useSchool } from '../context/SchoolContext';
-import { fetchLibrarySubjects, createSetFromLibrary } from '../lib/library';
+import { fetchLibrarySubjects, fetchLibraryMocks, createSetFromLibrary } from '../lib/library';
 import { DURATION_OPTIONS } from '../data/mockData';
 
 const norm = (t) => String(t || '').trim().replace(/\s+/g, ' ').toLowerCase();
@@ -35,14 +35,54 @@ export default function LibraryModal({ onClose, onCreated, presetClass, presetTy
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(null);
+  const [mocks, setMocks] = useState([]);
+  const [mockPicked, setMockPicked] = useState(null);   // { mock, subjects }
+  const [mockSel, setMockSel] = useState({});           // subject -> { on, count }
+  const [mockDone, setMockDone] = useState(null);       // names of sets created
 
   useEffect(() => {
     let cancelled = false;
     fetchLibrarySubjects()
       .then(list => { if (!cancelled) setSubjects(list); })
       .catch(() => { if (!cancelled) setLoadError('Could not load the Library. Check your connection and try again.'); });
+    fetchLibraryMocks().then(list => { if (!cancelled) setMocks(list); }).catch(() => {});
     return () => { cancelled = true; };
   }, []);
+
+  const chooseMock = (m) => {
+    const sel = {};
+    m.subjects.forEach(s => { sel[s.subject] = { on: true, count: Math.min(/english/i.test(s.subject) ? 60 : 40, s.total) }; });
+    setMockSel(sel); setMockPicked(m); setError('');
+  };
+  const setMockCount = (subject, total, v) =>
+    setMockSel(prev => ({ ...prev, [subject]: { ...prev[subject], count: v === '' ? '' : Math.min(total, Math.max(0, parseInt(v, 10) || 0)) } }));
+  const toggleMock = (subject) =>
+    setMockSel(prev => ({ ...prev, [subject]: { ...prev[subject], on: !prev[subject].on } }));
+
+  const mockChosen = mockPicked ? mockPicked.subjects.filter(s => mockSel[s.subject]?.on && (parseInt(mockSel[s.subject].count, 10) || 0) > 0) : [];
+
+  const createMock = async () => {
+    if (!mockPicked || mockChosen.length === 0 || !cls) return;
+    setSaving(true); setError('');
+    const made = [];
+    try {
+      for (const s of mockChosen) {
+        const set = await createSetFromLibrary({
+          schoolId: school.id, librarySubject: s.subject, mock: mockPicked.mock,
+          subject: matchSubject(s.subject, classSubjects) || s.subject,
+          topics: s.topics.map(t => t.topic), count: parseInt(mockSel[s.subject].count, 10),
+          type: 'test', cls, title: `${mockPicked.mock} · ${s.subject}`,
+        });
+        made.push(set);
+        onCreated && onCreated(set);
+      }
+      setMockDone(made);
+    } catch (err) {
+      setError((made.length ? `${made.length} subject(s) were added before a problem: ` : '') + (err.message || 'Could not create the mock. Please try again.'));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const classSubjects = subjectsFor(cls);
   const saveAsOptions = useMemo(() => {
@@ -87,6 +127,64 @@ export default function LibraryModal({ onClose, onCreated, presetClass, presetTy
     }
   };
 
+  if (mockDone) {
+    return (
+      <Modal title={`${mockPicked.mock} added`} onClose={onClose} width={440}>
+        <p className="confirm-text">
+          <b>{mockDone.length}</b> {mockDone.length === 1 ? 'subject was' : 'subjects were'} added to your Question Bank for {cls}: {mockDone.map(m => `${m.subject} (${m.questionCount})`).join(', ')}.
+          {presetClass ? ' They are available to select below.' : ' Set each student a test in their subjects from the Dashboard.'}
+        </p>
+        <div className="confirm-actions"><button className="btn-primary" onClick={onClose}>Done</button></div>
+      </Modal>
+    );
+  }
+
+  if (mockPicked) {
+    return (
+      <Modal title={`JAMB ${mockPicked.mock}`} onClose={onClose} width={520}>
+        <button type="button" className="lib-back" onClick={() => setMockPicked(null)}><ArrowLeft size={14} /> Back</button>
+        <div className="field">
+          <label>Class</label>
+          {presetClass ? <input type="text" value={cls} disabled readOnly /> : (
+            <select value={cls} onChange={e => setCls(e.target.value)}>
+              {CLASSES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          )}
+        </div>
+        <div className="field">
+          <label>Subjects and number of questions</label>
+          <div className="assign-question-list">
+            {mockPicked.subjects.map(s => {
+              const sel = mockSel[s.subject] || {};
+              return (
+                <div key={s.subject} className="assign-question-row" style={{ alignItems: 'center' }}>
+                  <input type="checkbox" checked={!!sel.on} onChange={() => toggleMock(s.subject)} />
+                  <div style={{ flex: 1 }}>
+                    <div className="cell-strong">{s.subject}</div>
+                    <div className="cell-dim-sm">{s.total} questions available</div>
+                  </div>
+                  <input
+                    type="number" min="1" max={s.total} value={sel.count ?? ''} disabled={!sel.on}
+                    onChange={e => setMockCount(s.subject, s.total, e.target.value)}
+                    style={{ width: '5em' }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div className="field-hint">JAMB uses 60 English and 40 for each other subject. Each ticked subject becomes its own set in your Question Bank, saved under your class's subject name. Then set each student a test in their own subject combination, with your own number of questions and time.</div>
+        </div>
+        {error && <div className="error-text" style={{ marginBottom: '0.8em' }}>{error}</div>}
+        <div className="confirm-actions">
+          <button className="btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button className="btn-primary" onClick={createMock} disabled={saving || mockChosen.length === 0 || !cls}>
+            <BookOpen size={14} /> {saving ? 'Adding…' : `Add ${mockChosen.length} ${mockChosen.length === 1 ? 'subject' : 'subjects'}`}
+          </button>
+        </div>
+      </Modal>
+    );
+  }
+
   if (done) {
     return (
       <Modal title="Added to your Question Bank" onClose={onClose} width={440}>
@@ -108,6 +206,24 @@ export default function LibraryModal({ onClose, onCreated, presetClass, presetTy
           </p>
           {loadError && <div className="error-text">{loadError}</div>}
           {!subjects && !loadError && <p className="field-hint">Loading the Library…</p>}
+          {mocks.length > 0 && (
+            <>
+              <div className="field-hint" style={{ marginBottom: '0.4em' }}>JAMB mock papers</div>
+              <div className="assign-question-list lib-subject-list" style={{ marginBottom: '1em' }}>
+                {mocks.map(m => (
+                  <button type="button" key={m.mock} className="lib-subject-row" onClick={() => chooseMock(m)}>
+                    <span className="lib-subject-icon"><BookOpen size={16} /></span>
+                    <span className="lib-subject-text">
+                      <span className="cell-strong">JAMB {m.mock}</span>
+                      <span className="cell-dim-sm">{m.subjects.length} subjects · {m.subjects.reduce((n, s) => n + s.total, 0)} questions</span>
+                    </span>
+                    <ChevronRight size={16} />
+                  </button>
+                ))}
+              </div>
+              <div className="field-hint" style={{ marginBottom: '0.4em' }}>Topic practice</div>
+            </>
+          )}
           {subjects && subjects.length === 0 && <p className="field-hint">The Library has no questions yet.</p>}
           {subjects && subjects.length > 0 && (
             <div className="assign-question-list lib-subject-list">

@@ -24,6 +24,26 @@ export async function fetchLibrarySubjects() {
   return [...bySubject.values()];
 }
 
+// [{ mock, subjects: [{ subject, total, topics }] }] for the JAMB Mock screen.
+export async function fetchLibraryMocks() {
+  const { data, error } = await supabase
+    .from('library_mock_counts')
+    .select('mock, subject, topic, question_count')
+    .order('mock')
+    .order('subject');
+  if (error) throw error;
+  const mocks = new Map();
+  for (const r of data) {
+    if (!mocks.has(r.mock)) mocks.set(r.mock, new Map());
+    const subs = mocks.get(r.mock);
+    if (!subs.has(r.subject)) subs.set(r.subject, { subject: r.subject, total: 0, topics: [] });
+    const s = subs.get(r.subject);
+    s.topics.push({ topic: r.topic, count: r.question_count });
+    s.total += r.question_count;
+  }
+  return [...mocks.entries()].map(([mock, subs]) => ({ mock, subjects: [...subs.values()] }));
+}
+
 function shuffle(list) {
   const a = [...list];
   const buf = new Uint32Array(a.length);
@@ -51,12 +71,14 @@ export function pickQuestions(rows, topics, count) {
 
 // Copies a selection of library questions into the school's own Question Bank
 // as a new "ready" set, and returns that set.
-export async function createSetFromLibrary({ schoolId, librarySubject, subject, topics, count, type, cls, title }) {
-  const { data, error } = await supabase
+export async function createSetFromLibrary({ schoolId, librarySubject, subject, topics, count, type, cls, title, mock }) {
+  let query = supabase
     .from('library_questions')
     .select('topic, question_text, option_a, option_b, option_c, option_d, correct_option')
     .eq('subject', librarySubject)
     .in('topic', topics);
+  query = mock ? query.eq('mock', mock) : query.is('mock', null);
+  const { data, error } = await query;
   if (error) throw error;
   if (!data || data.length === 0) throw new Error('No questions were found for those topics.');
 
