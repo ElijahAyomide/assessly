@@ -26,5 +26,5 @@ export function useAvailabilityCheck(value, isTaken, skipValue = '') {
 // Small red message shown under a field. Inline styles only, so the site's
 // stylesheet is not touched.
 export const RED = '#D92D20';
-export const alertStyle = { marginTop: '0.4em', color: RED, fontSize: '0.8em', fontWeight: 600, lineHeight: 1.4 };
+export const alertStyle = { marginTop: '0.4em', color: RED, fontSize: '1.05em', fontWeight: 600, lineHeight: 1.4 };
 export const redBorder = { borderColor: RED };
